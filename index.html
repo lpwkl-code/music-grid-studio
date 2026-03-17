@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>MusicGrid Studio v33 - 靜音優化與嚴謹邏輯版</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        :root { --primary: #4a90e2; --bg: #f4f7f6; --danger: #e74c3c; --success: #2ecc71; --mixer-bg: #ebedef; }
+        body { font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; background: var(--bg); padding: 20px; }
+        .container { max-width: 98vw; margin: auto; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 10px 30px rgba(0,0,0,0.1); }
+        .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        .btn { padding: 8px 16px; border-radius: 6px; border: none; font-weight: bold; cursor: pointer; color: white; transition: 0.2s; }
+        .btn-play { background: var(--success); }
+        .btn-stop { background: var(--danger); }
+        .instr-label { width: 220px; background: #fff; position: sticky; left: 0; z-index: 2; box-shadow: 2px 0 5px rgba(0,0,0,0.05); }
+        .mixer-box { padding: 8px; background: var(--mixer-bg); border-radius: 8px; margin: 5px; border-left: 5px solid var(--primary); }
+        .vol-slider { width: 100%; height: 5px; cursor: pointer; accent-color: var(--primary); margin-top: 5px; }
+        .grid-wrapper { width: 100%; overflow-x: auto; border: 1px solid #ddd; border-radius: 8px; }
+        table { border-collapse: collapse; table-layout: fixed; min-width: 100%; }
+        th, td { border: 1px solid #dee2e6; text-align: center; height: 55px; min-width: 100px; }
+        input[type="text"], input[type="number"] { width: 100%; height: 100%; border: none; text-align: center; font-size: 15px; font-weight: bold; background: transparent; outline: none; }
+        .scenario-row { background: #fffdf0; }
+        .play-head { background-color: rgba(74, 144, 226, 0.2) !important; }
+        .bar-boundary { border-right: 3px solid #333 !important; }
+        .remove-btn { color: var(--danger); cursor: pointer; border: none; background: none; float: right; font-size: 18px; }
+        .play-control-panel { background:#f8f9fa; padding:10px; border-radius:8px; border:1px solid #ddd; display: flex; gap: 15px; align-items: center; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <div><h2 style="margin:0;">MusicGrid Studio v33 🌿</h2></div>
+        <div style="display:flex; gap:10px;">
+            <div class="play-control-panel">
+                <span>BPM: <input type="number" id="bpm" value="80" style="width: 45px; border-bottom:1px solid #ccc;"></span>
+                <span>從第 <input type="number" id="startBar" value="1" min="1" style="width: 40px; border-bottom:1px solid #ccc;"> 小節</span>
+                <button id="playBtn" class="btn btn-play">▶ 播放</button>
+                <button id="stopBtn" class="btn btn-stop">■ 停止</button>
+            </div>
+            <button onclick="saveFileWithName()" class="btn" style="background:#6f42c1;">💾 儲存</button>
+            <button onclick="document.getElementById('fileInput').click()" class="btn" style="background:#17a2b8;">📂 載入</button>
+            <input type="file" id="fileInput" style="display:none" onchange="loadFile(event)">
+            <button onclick="addBarWithDataSave()" style="background:#555;" class="btn">➕ 增加小節</button>
+        </div>
+    </div>
+
+    <div style="background: #e9ecef; padding: 12px; border-radius: 10px; margin-bottom: 15px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+        <strong>➕ 加入音軌：</strong>
+        <select id="newInstrType">
+            <optgroup label="🌍 大自然聲效">
+                <option value="Waves">🌊 海浪 (極致細聲版)</option><option value="Rain">🌧️ 雨聲</option><option value="Stream">💧 小溪</option>
+                <option value="Breeze">🍃 微風</option><option value="Gale">🌪️ 呼嘯</option>
+                <option value="Birds">🐦 小鳥</option><option value="Whale">🐋 鯨魚</option><option value="Monkey">🐒 猴子</option>
+                <option value="IceCrack">🧊 冰裂</option><option value="ForestFire">🔥 森林火燒</option>
+            </optgroup>
+            <optgroup label="🎻 樂器庫">
+                <option value="Piano">鋼琴</option><option value="Violin">小提琴</option><option value="Cello">大提琴</option><option value="Glockenspiel">鋼片琴</option>
+                <option value="Flute">長笛</option><option value="Trombone">長號</option><option value="FrenchHorn">法國號</option>
+            </optgroup>
+        </select>
+        <button onclick="addNewTrackWithDataSave()" class="btn" style="background:#fd7e14;">加入</button>
+    </div>
+
+    <div class="grid-wrapper">
+        <table id="musicGrid">
+            <thead><tr id="headRow"></tr></thead>
+            <tbody id="gridBody"></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    const trackVolumes = {}; 
+    const activeInstruments = {}; 
+    const nameMap = { 
+        Scenarios: '🎨 音樂情境', Piano: '🎹 鋼琴', Flute: '🪵 長笛', Trombone: '🎺 長號', FrenchHorn: '📯 法國號', Violin: '🎻 小提琴', Cello: '🎻 大提琴', Glockenspiel: '🔔 鋼片琴',
+        Waves: '🌊 海浪聲', Rain: '🌧️ 雨聲', Stream: '💧 小溪', Breeze: '🍃 微風', Gale: '🌪️ 呼嘯', Birds: '🐦 小鳥', Whale: '🐋 鯨魚', Monkey: '🐒 猴子', IceCrack: '🧊 冰裂', ForestFire: '🔥 森林火燒'
+    };
+    
+    let currentBars = 4;
+    let tracks = [{ id: 'scenarios', type: 'Scenarios' }, { id: 'piano_1', type: 'Piano' }];
+    let savedGridData = {}; 
+    let isPlaying = false;
+    let activeSeq = null;
+
+    function createInstrument(type, trackId) {
+        if (activeInstruments[trackId]) return;
+        
+        // 【修改1】海浪聲預設初始值設為 -70dB (極細聲)
+        const defaultVol = type === 'Waves' ? -70 : -15;
+        const vol = new Tone.Volume(defaultVol).toDestination();
+        trackVolumes[trackId] = vol;
+
+        if (['Waves', 'Rain', 'Stream', 'Breeze', 'Gale', 'ForestFire'].includes(type)) {
+            let noiseType = (type === 'Waves' || type === 'Breeze') ? 'pink' : (type === 'ForestFire' ? 'pink' : 'white');
+            const noise = new Tone.Noise(noiseType).connect(vol);
+            
+            if (type === 'Waves') {
+                // 為海浪加入低頻起伏，但控制在極小範圍
+                const lfo = new Tone.LFO(0.1, -15, 0).connect(vol.volume); 
+                lfo.start();
+                activeInstruments[trackId + "_lfo"] = lfo;
+            }
+            activeInstruments[trackId] = noise;
+        } else if (type === 'Birds') {
+            activeInstruments[trackId] = new Tone.PolySynth(Tone.MonoSynth, { oscillator: { type: "sine" } }).connect(vol);
+        } else if (type === 'Whale') {
+            activeInstruments[trackId] = new Tone.PolySynth(Tone.Synth, { oscillator: { type: "sine" }, envelope: { attack: 2, release: 2 } }).connect(vol);
+        } else if (type === 'Monkey') {
+            activeInstruments[trackId] = new Tone.FMSynth({ modulationIndex: 8 }).connect(vol);
+        } else if (type === 'IceCrack') {
+            activeInstruments[trackId] = new Tone.MetalSynth({ envelope: { attack: 0.001, decay: 0.1, release: 0.1 } }).connect(vol);
+        } else {
+            activeInstruments[trackId] = new Tone.PolySynth(Tone.Synth, { oscillator: { type: "triangle" } }).connect(vol);
+        }
+    }
+
+    function parseNotes(str) {
+        const matches = str.match(/[A-G][#b]?[0-9]?/g) || [];
+        return matches.map(n => /[0-9]/.test(n) ? n : n + "4");
+    }
+
+    function startPlayback() {
+        if (isPlaying) stopPlayback();
+        const bpmVal = document.getElementById('bpm').value;
+        const startBar = Math.max(1, parseInt(document.getElementById('startBar').value) || 1);
+        const startStep = (startBar - 1) * 4;
+        Tone.Transport.bpm.value = bpmVal;
+        const beatDuration = 60 / bpmVal;
+
+        activeSeq = new Tone.Sequence((time, col) => {
+            Tone.Draw.schedule(() => {
+                document.querySelectorAll('td').forEach(td => td.classList.remove('play-head'));
+                document.querySelectorAll(`.col-${col}`).forEach(td => td.classList.add('play-head'));
+            }, time);
+
+            tracks.forEach(track => {
+                if (track.type === 'Scenarios') return;
+                const inputs = document.querySelectorAll(`input[data-trackid="${track.id}"]`);
+                const val = (inputs[col]?.value || "").trim().toUpperCase();
+                const instr = activeInstruments[track.id];
+                const volNode = trackVolumes[track.id];
+                const slider = document.getElementById(`vol-slider-${track.id}`);
+                
+                // 滑桿最左端 (-80) 定義為完全靜音
+                let currentVol = slider ? parseFloat(slider.value) : (track.type === 'Waves' ? -70 : -15);
+                if (currentVol <= -79) currentVol = -Infinity;
+
+                // 【修改2】大自然聲音邏輯：必須有內容（如波浪號 ~）才發聲
+                if (['Waves', 'Rain', 'Stream', 'Breeze', 'Gale', 'ForestFire'].includes(track.type)) {
+                    if (val !== '') {
+                        if (instr.state !== 'started') instr.start(time);
+                        volNode.volume.rampTo(currentVol, 0.5, time);
+                    } else {
+                        // 若格子為空，立即進入靜音狀態
+                        volNode.volume.rampTo(-Infinity, 0.5, time);
+                    }
+                    return;
+                }
+
+                // 樂器邏輯保持原樣
+                if (!val || val === '~') return;
+                const notes = parseNotes(val);
+                const subDuration = beatDuration / (notes.length || 1);
+                notes.forEach((note, idx) => {
+                    const st = time + (idx * subDuration);
+                    let playDur = subDuration;
+                    if (idx === notes.length - 1) { 
+                        let hold = 1;
+                        for (let i = col + 1; i < currentBars * 4; i++) {
+                            if (inputs[i]?.value.trim() === '~') hold++; else break;
+                        }
+                        playDur = (hold - (idx/notes.length)) * beatDuration;
+                    }
+                    volNode.volume.value = currentVol;
+                    if (track.type === 'Whale') instr.triggerAttackRelease(note.replace(/[0-9]/,"2"), playDur, st);
+                    else if (track.type === 'Birds') instr.triggerAttackRelease(note.replace(/[0-9]/,"6"), 0.1, st);
+                    else if (track.type === 'Monkey') instr.triggerAttackRelease(note.replace(/[0-9]/,"5"), 0.2, st);
+                    else if (track.type === 'IceCrack') instr.triggerAttack(st);
+                    else instr.triggerAttackRelease(note, playDur * 0.9, st);
+                });
+            });
+        }, Array.from({length: currentBars * 4}, (_, i) => i), "4n");
+
+        Tone.Transport.start();
+        activeSeq.start(0);
+        Tone.Transport.seconds = startStep * (60 / bpmVal);
+        isPlaying = true;
+    }
+
+    function stopPlayback() {
+        Tone.Transport.stop();
+        if (activeSeq) { activeSeq.dispose(); activeSeq = null; }
+        document.querySelectorAll('td').forEach(td => td.classList.remove('play-head'));
+        Object.keys(activeInstruments).forEach(key => {
+            const inst = activeInstruments[key];
+            if (inst.stop) inst.stop(); 
+            if (inst.releaseAll) inst.releaseAll();
+        });
+        tracks.forEach(t => {
+            if (trackVolumes[t.id]) trackVolumes[t.id].volume.value = -Infinity;
+        });
+        isPlaying = false;
+    }
+
+    function renderTable() {
+        const headRow = document.getElementById('headRow');
+        const gridBody = document.getElementById('gridBody');
+        headRow.innerHTML = '<th class="instr-label">音軌設定</th>';
+        for (let b = 1; b <= currentBars; b++) headRow.innerHTML += `<th colspan="4" class="bar-boundary">Bar ${b}</th>`;
+        gridBody.innerHTML = '';
+        tracks.forEach(track => {
+            createInstrument(track.type, track.id);
+            const tr = document.createElement('tr');
+            if (track.type === 'Scenarios') tr.className = 'scenario-row';
+            
+            // 初始滑桿位置：海浪設為 -70，其餘 -15
+            const initVolValue = track.type === 'Waves' ? -70 : -15;
+
+            tr.innerHTML = `
+                <td class="instr-label">
+                    <div class="mixer-box">
+                        <b>${nameMap[track.type]||track.type}</b> 
+                        ${track.type!=='Scenarios' ? `
+                            <button class="remove-btn" onclick="removeTrack('${track.id}')">×</button>
+                            <input type="range" id="vol-slider-${track.id}" class="vol-slider" min="-80" max="10" value="${initVolValue}" oninput="updateVol('${track.id}', this.value)">
+                        ` : ''}
+                    </div>
+                </td>`;
+            if (track.type === 'Scenarios') {
+                for (let b = 0; b < currentBars; b++) tr.innerHTML += `<td colspan="4" class="bar-boundary"><input type="text" data-trackid="${track.id}" placeholder="音樂情境描述..."></td>`;
+            } else {
+                for (let i = 0; i < currentBars*4; i++) tr.innerHTML += `<td class="col-${i} ${i%4===3?'bar-boundary':''}"><input type="text" data-trackid="${track.id}"></td>`;
+            }
+            gridBody.appendChild(tr);
+        });
+    }
+
+    function captureCurrentData() { tracks.forEach(track => { const inputs = document.querySelectorAll(`input[data-trackid="${track.id}"]`); savedGridData[track.id] = Array.from(inputs).map(i => i.value); }); }
+    function restoreData() { tracks.forEach(track => { if (savedGridData[track.id]) { const inputs = document.querySelectorAll(`input[data-trackid="${track.id}"]`); savedGridData[track.id].forEach((val, idx) => { if (inputs[idx]) inputs[idx].value = val; }); } }); }
+    function addNewTrackWithDataSave() { captureCurrentData(); tracks.push({ id: 'tr' + Date.now(), type: document.getElementById('newInstrType').value }); renderTable(); restoreData(); }
+    function addBarWithDataSave() { captureCurrentData(); currentBars += 4; renderTable(); restoreData(); }
+    function removeTrack(id) { captureCurrentData(); tracks = tracks.filter(t => t.id !== id); renderTable(); restoreData(); }
+    
+    function updateVol(id, val) { 
+        if (trackVolumes[id]) {
+            let v = parseFloat(val);
+            if (v <= -79) v = -Infinity; // 拉到最左端完全靜音
+            trackVolumes[id].volume.rampTo(v, 0.1); 
+        }
+    }
+
+    function saveFileWithName() { captureCurrentData(); const data = { bpm: document.getElementById('bpm').value, bars: currentBars, tracks: tracks, content: tracks.map(t => ({ id: t.id, vals: savedGridData[t.id] })) }; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], {type: "application/json"})); a.download = `music_v33.json`; a.click(); }
+    function loadFile(e) { const reader = new FileReader(); reader.onload = (ev) => { const data = JSON.parse(ev.target.result); currentBars = data.bars; tracks = data.tracks; document.getElementById('bpm').value = data.bpm; savedGridData = {}; data.content.forEach(c => { savedGridData[c.id] = c.vals; }); renderTable(); restoreData(); }; reader.readAsText(e.target.files[0]); }
+    
+    document.getElementById('playBtn').addEventListener('click', async () => { await Tone.start(); startPlayback(); });
+    document.getElementById('stopBtn').addEventListener('click', stopPlayback);
+    renderTable();
+</script>
+</body>
+</html>
